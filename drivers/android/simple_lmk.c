@@ -214,10 +214,10 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Tiered victim scan: cached/B-services (>=800) first to preserve multitasking, fallback to perceptible (>=200) */
+	/* Tiered victim scan: cached/B-services (>=800) first, fallback to services (>=500) to protect downloads (200) */
 	pages_found = find_victims_min_adj(&nr_found, 800);
 	if (unlikely(!nr_found))
-		pages_found = find_victims_min_adj(&nr_found, 200);
+		pages_found = find_victims_min_adj(&nr_found, 500);
 	if (unlikely(!nr_found)) {
 		pr_err_ratelimited("No processes available to kill!\n");
 		return;
@@ -333,8 +333,9 @@ static int simple_lmk_reclaim_thread(void *data)
 	while (1) {
 		wait_event_freezable(oom_waitq, atomic_read(&needs_reclaim));
 		scan_and_kill();
-		last_reclaim = jiffies;
-		has_reclaimed = true;
+		WRITE_ONCE(last_reclaim, jiffies);
+		smp_wmb();
+		WRITE_ONCE(has_reclaimed, true);
 		atomic_set(&needs_reclaim, 0);
 	}
 
@@ -464,7 +465,8 @@ static int simple_lmk_vmpressure_cb(struct notifier_block *nb,
 				    unsigned long pressure, void *data)
 {
 	if (pressure == 100 &&
-	    (!has_reclaimed || time_after(jiffies, last_reclaim + msecs_to_jiffies(600)))) {
+	    (!READ_ONCE(has_reclaimed) ||
+	     time_after(jiffies, READ_ONCE(last_reclaim) + msecs_to_jiffies(600)))) {
 		atomic_set(&needs_reclaim, 1);
 		smp_mb__after_atomic();
 		if (waitqueue_active(&oom_waitq))
