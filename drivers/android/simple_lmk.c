@@ -6,6 +6,7 @@
 #define pr_fmt(fmt) "simple_lmk: " fmt
 
 #include <linux/freezer.h>
+#include <linux/cred.h>
 #include <linux/init.h>
 #include <linux/kthread.h>
 #include <linux/mm.h>
@@ -91,6 +92,9 @@ static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit)
 		 */
 		sig = tsk->signal;
 		adj = READ_ONCE(sig->oom_score_adj);
+		/* Protect native/HAL daemons (uid < 10000) when scanning adj < 100 */
+		if (adj < 100 && from_kuid_munged(&init_user_ns, task_uid(tsk)) < 10000)
+			continue;
 		if (adj < min_adj_limit ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
@@ -215,7 +219,7 @@ static void scan_and_kill(void)
 	/* Tiered victim scan: background (>=300), perceptible (>=100), then foreground (>=0) */
 	pages_found = find_victims_min_adj(&nr_found, 300);
 	if (unlikely(!nr_found))
-		pages_found = find_victims_min_adj(&nr_found, 100);
+		pages_found = find_victims_min_adj(&nr_found, 200);
 	if (unlikely(!nr_found))
 		pages_found = find_victims_min_adj(&nr_found, 0);
 	if (unlikely(!nr_found)) {

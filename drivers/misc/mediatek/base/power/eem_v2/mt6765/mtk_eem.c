@@ -1481,7 +1481,7 @@ static void eem_set_eem_volt(struct eem_det *det)
 				(unsigned int)clamp(
 				det->ops->eem_2_pmic(det,
 					det->volt_tbl[i] +
-					det->volt_offset +
+					det->volt_offset + ((i <= 1) ? 12 : 0) +
 					low_temp_offset),
 				det->ops->eem_2_pmic(det, det->VMIN),
 				det->ops->eem_2_pmic(det, det->VMAX)),
