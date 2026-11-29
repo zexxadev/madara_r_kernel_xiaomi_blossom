@@ -42,6 +42,8 @@ static bool reclaim_active;
 static atomic_t needs_reclaim = ATOMIC_INIT(0);
 static atomic_t needs_reap = ATOMIC_INIT(0);
 static atomic_t nr_killed = ATOMIC_INIT(0);
+static unsigned long last_reclaim;
+static bool has_reclaimed;
 
 static int victim_cmp(const void *lhs_ptr, const void *rhs_ptr)
 {
@@ -212,10 +214,10 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Tiered victim scan: background (>=300) then perceptible (>=100); protect foreground (adj 0) */
-	pages_found = find_victims_min_adj(&nr_found, 300);
+	/* Tiered victim scan: cached/B-services (>=800) first to preserve multitasking, fallback to perceptible (>=200) */
+	pages_found = find_victims_min_adj(&nr_found, 800);
 	if (unlikely(!nr_found))
-		pages_found = find_victims_min_adj(&nr_found, 100);
+		pages_found = find_victims_min_adj(&nr_found, 200);
 	if (unlikely(!nr_found)) {
 		pr_err_ratelimited("No processes available to kill!\n");
 		return;
@@ -331,6 +333,8 @@ static int simple_lmk_reclaim_thread(void *data)
 	while (1) {
 		wait_event_freezable(oom_waitq, atomic_read(&needs_reclaim));
 		scan_and_kill();
+		last_reclaim = jiffies;
+		has_reclaimed = true;
 		atomic_set(&needs_reclaim, 0);
 	}
 
@@ -459,7 +463,8 @@ void simple_lmk_mm_freed(struct mm_struct *mm)
 static int simple_lmk_vmpressure_cb(struct notifier_block *nb,
 				    unsigned long pressure, void *data)
 {
-	if (pressure == 100) {
+	if (pressure == 100 &&
+	    (!has_reclaimed || time_after(jiffies, last_reclaim + msecs_to_jiffies(600)))) {
 		atomic_set(&needs_reclaim, 1);
 		smp_mb__after_atomic();
 		if (waitqueue_active(&oom_waitq))
