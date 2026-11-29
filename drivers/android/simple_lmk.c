@@ -70,7 +70,7 @@ static unsigned long get_total_mm_pages(struct mm_struct *mm)
 	return pages;
 }
 
-static unsigned long find_victims(int *vindex)
+static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit)
 {
 	short i, min_adj = SHRT_MAX, max_adj = 0;
 	unsigned long pages_found = 0;
@@ -91,7 +91,7 @@ static unsigned long find_victims(int *vindex)
 		 */
 		sig = tsk->signal;
 		adj = READ_ONCE(sig->oom_score_adj);
-		if (adj < 300 ||
+		if (adj < min_adj_limit ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
 			continue;
@@ -212,8 +212,12 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Populate the victims array from highest adj down to 300 (protects perceptible <=200) */
-	pages_found = find_victims(&nr_found);
+	/* Tiered victim scan: background (>=300), perceptible (>=100), then foreground (>=0) */
+	pages_found = find_victims_min_adj(&nr_found, 300);
+	if (unlikely(!nr_found))
+		pages_found = find_victims_min_adj(&nr_found, 100);
+	if (unlikely(!nr_found))
+		pages_found = find_victims_min_adj(&nr_found, 0);
 	if (unlikely(!nr_found)) {
 		pr_err_ratelimited("No processes available to kill!\n");
 		return;

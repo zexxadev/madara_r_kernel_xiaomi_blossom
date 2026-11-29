@@ -81,15 +81,15 @@ struct eem_det eem_detectors[NR_EEM_DET] = {
 	[EEM_DET_L] = {
 		.name		= __stringify(EEM_DET_L),
 		.ops		= &cpu_det_ops,
-#ifdef EEM_OFFSET_PROC_SHOW
-		.volt_offset	= 0,
+#if defined(EEM_OFFSET_PROC_SHOW) || defined(EEM_OFFSET)
+		.volt_offset     = 7500,
 #endif
 		.ctrl_id	= EEM_CTRL_L,
 		.features	= FEA_INIT01 | FEA_INIT02 | FEA_MON,
 #if ENABLE_LOO
 		.max_freq_khz	= 1750000,
 #else
-		.max_freq_khz	= 2150000,
+		.max_freq_khz	= 2301000,
 #endif
 		.VBOOT		= VBOOT_VAL, /* 10uV */
 		.VMAX		= VMAX_VAL,
@@ -191,12 +191,12 @@ struct eem_det eem_detectors[NR_EEM_DET] = {
 	[EEM_DET_L_HI] = {
 		.name		= __stringify(EEM_DET_L_HI),
 		.ops		= &cpu_det_ops,
-#ifdef EEM_OFFSET_PROC_SHOW
-		.volt_offset	= 0,
+#if defined(EEM_OFFSET_PROC_SHOW) || defined(EEM_OFFSET)
+		.volt_offset     = 7500,
 #endif
 		.ctrl_id	= EEM_CTRL_L_HI,
 		.features	= FEA_INIT02 | FEA_MON,
-		.max_freq_khz	= 2150000,
+		.max_freq_khz	= 2301000,
 		.VBOOT		= VBOOT_VAL, /* 10uV */
 		.VMAX		= VMAX_VAL,
 		.VMIN		= VMIN_VAL,
