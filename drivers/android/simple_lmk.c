@@ -92,8 +92,8 @@ static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit)
 		 */
 		sig = tsk->signal;
 		adj = READ_ONCE(sig->oom_score_adj);
-		/* Protect native/HAL daemons (uid < 10000) when scanning adj < 100 */
-		if (adj < 100 && from_kuid_munged(&init_user_ns, task_uid(tsk)) < 10000)
+		/* Protect native/HAL daemons (app_id < 10000 across all users) when scanning adj < 100 */
+		if (adj < 100 && (from_kuid_munged(&init_user_ns, task_uid(tsk)) % 100000) < 10000)
 			continue;
 		if (adj < min_adj_limit ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
@@ -216,7 +216,7 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Tiered victim scan: background (>=300), perceptible (>=100), then foreground (>=0) */
+	/* Tiered victim scan: background (>=300), perceptible (>=200), then foreground (>=0) */
 	pages_found = find_victims_min_adj(&nr_found, 300);
 	if (unlikely(!nr_found))
 		pages_found = find_victims_min_adj(&nr_found, 200);
