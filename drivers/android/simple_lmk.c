@@ -6,8 +6,6 @@
 #define pr_fmt(fmt) "simple_lmk: " fmt
 
 #include <linux/freezer.h>
-#include <linux/jiffies.h>
-#include <linux/cred.h>
 #include <linux/init.h>
 #include <linux/kthread.h>
 #include <linux/mm.h>
@@ -93,9 +91,6 @@ static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit)
 		 */
 		sig = tsk->signal;
 		adj = READ_ONCE(sig->oom_score_adj);
-		/* Protect native/HAL daemons (app_id < 10000 across all users) when scanning adj < 100 */
-		if (adj < 100 && (from_kuid_munged(&init_user_ns, task_uid(tsk)) % 100000) < 10000)
-			continue;
 		if (adj < min_adj_limit ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
@@ -206,8 +201,6 @@ static void set_task_rt_prio(struct task_struct *tsk, int priority)
 
 static void scan_and_kill(void)
 {
-	static int fg_strikes;
-	static unsigned long last_strike_jiffies;
 	int i, nr_to_kill, nr_found = 0;
 	unsigned long pages_found;
 
@@ -219,21 +212,10 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Tiered victim scan: background (>=300), perceptible (>=100), then deferred foreground (>=0) */
+	/* Tiered victim scan: background (>=300) then perceptible (>=100); protect foreground (adj 0) */
 	pages_found = find_victims_min_adj(&nr_found, 300);
 	if (unlikely(!nr_found))
 		pages_found = find_victims_min_adj(&nr_found, 100);
-	if (unlikely(!nr_found)) {
-		if (time_after(jiffies, last_strike_jiffies + msecs_to_jiffies(1500)))
-			fg_strikes = 0;
-		last_strike_jiffies = jiffies;
-		if (++fg_strikes < 5)
-			return;
-		fg_strikes = 0;
-		pages_found = find_victims_min_adj(&nr_found, 0);
-	} else {
-		fg_strikes = 0;
-	}
 	if (unlikely(!nr_found)) {
 		pr_err_ratelimited("No processes available to kill!\n");
 		return;
