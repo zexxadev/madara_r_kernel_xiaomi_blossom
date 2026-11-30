@@ -229,7 +229,7 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 	{
 		SENSOR_DRVNAME_GC_GC5035_III,
 		{
-			{RST, Vol_Low, 1},
+			{RST, Vol_Low, 5},
 			{DOVDD, Vol_1800, 1},
 			{DVDD, Vol_1200, 1},
 			{AVDD, Vol_2800, 1},
@@ -242,12 +242,12 @@ struct IMGSENSOR_HW_POWER_SEQ sensor_power_sequence[] = {
 	{
 		SENSOR_DRVNAME_GC_GC5035_IIII,
 		{
-			{RST, Vol_Low, 1},
+			{RST, Vol_Low, 5},
 			{DOVDD, Vol_1800, 1},
 			{DVDD, Vol_1200, 1},
 			{AVDD, Vol_2800, 1},
-			{SensorMCLK, Vol_High, 1},
 			{RST, Vol_High, 1},
+			{SensorMCLK, Vol_High, 1},
 		},
 	},
 #endif

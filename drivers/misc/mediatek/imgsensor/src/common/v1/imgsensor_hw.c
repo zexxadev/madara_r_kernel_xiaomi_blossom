@@ -166,6 +166,8 @@ static enum IMGSENSOR_RETURN imgsensor_hw_power_sequence(
 	/* wait for power stable */
 	if (pwr_status == IMGSENSOR_HW_POWER_STATUS_ON)
 		mdelay(5);
+	else if (pwr_status == IMGSENSOR_HW_POWER_STATUS_OFF)
+		mdelay(8);
 	return IMGSENSOR_RETURN_SUCCESS;
 }
 

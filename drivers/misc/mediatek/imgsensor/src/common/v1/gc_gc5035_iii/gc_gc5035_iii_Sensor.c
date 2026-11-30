@@ -963,6 +963,7 @@ static void night_mode(kal_bool enable)
 static void sensor_init(void)
 {
 	cam_pr_debug("E\n");
+	mdelay(5);
 	/* SYSTEM */
 	write_cmos_sensor(0xfc, 0x01);
 	write_cmos_sensor(0xf4, 0x40);
