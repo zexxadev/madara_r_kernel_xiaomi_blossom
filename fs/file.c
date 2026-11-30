@@ -18,6 +18,7 @@
 #include <linux/bitops.h>
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
+#include <uapi/linux/close_range.h>
 
 unsigned int sysctl_nr_open __read_mostly = 1024*1024;
 unsigned int sysctl_nr_open_min = BITS_PER_LONG;
@@ -265,7 +266,7 @@ static unsigned int count_open_files(struct fdtable *fdt)
  * passed in files structure.
  * errorp will be valid only when the returned files_struct is NULL.
  */
-struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
+struct files_struct *dup_fd(struct files_struct *oldf, unsigned int max_fds, int *errorp)
 {
 	struct files_struct *newf;
 	struct file **old_fds, **new_fds;
@@ -293,6 +294,8 @@ struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
 	spin_lock(&oldf->file_lock);
 	old_fdt = files_fdtable(oldf);
 	open_files = count_open_files(old_fdt);
+	if (max_fds < open_files)
+		open_files = max_fds;
 
 	/*
 	 * Check whether we need to allocate a larger fd array and fd set.
@@ -324,9 +327,18 @@ struct files_struct *dup_fd(struct files_struct *oldf, int *errorp)
 		spin_lock(&oldf->file_lock);
 		old_fdt = files_fdtable(oldf);
 		open_files = count_open_files(old_fdt);
+		if (max_fds < open_files)
+			open_files = max_fds;
 	}
 
-	copy_fd_bitmaps(new_fdt, old_fdt, open_files / BITS_PER_LONG);
+	copy_fd_bitmaps(new_fdt, old_fdt, DIV_ROUND_UP(open_files, BITS_PER_LONG));
+	if (open_files % BITS_PER_LONG) {
+		unsigned int rem = BITS_PER_LONG - (open_files % BITS_PER_LONG);
+
+		bitmap_clear(new_fdt->open_fds, open_files, rem);
+		bitmap_clear(new_fdt->close_on_exec, open_files, rem);
+		__clear_bit(open_files / BITS_PER_LONG, new_fdt->full_fds_bits);
+	}
 
 	old_fds = old_fdt->fd;
 	new_fds = new_fdt->fd;
@@ -637,6 +649,101 @@ out_unlock:
 	return -EBADF;
 }
 EXPORT_SYMBOL(__close_fd); /* for ksys_close() */
+
+static int close_range_unshare(unsigned int fd, unsigned int max_fd,
+			       unsigned int flags)
+{
+	struct files_struct *cur_fds = current->files;
+	struct files_struct *new_fds;
+	int err;
+
+	if (atomic_read(&cur_fds->count) <= 1)
+		return 0;
+
+	if (max_fd == ~0U && !(flags & CLOSE_RANGE_CLOEXEC)) {
+		new_fds = dup_fd(cur_fds, fd, &err);
+		if (!new_fds)
+			return err;
+		task_lock(current);
+		current->files = new_fds;
+		task_unlock(current);
+		put_files_struct(cur_fds);
+		return 1;
+	}
+
+	err = unshare_files(&new_fds);
+	if (err)
+		return err;
+	if (new_fds)
+		put_files_struct(new_fds);
+	return 0;
+}
+
+int __close_range(unsigned int fd, unsigned int max_fd, unsigned int flags)
+{
+	struct files_struct *files;
+	struct fdtable *fdt;
+
+	if (flags & ~(CLOSE_RANGE_UNSHARE | CLOSE_RANGE_CLOEXEC))
+		return -EINVAL;
+	if (fd > max_fd)
+		return -EINVAL;
+
+	if (flags & CLOSE_RANGE_UNSHARE) {
+		int ret = close_range_unshare(fd, max_fd, flags);
+
+		if (ret < 0)
+			return ret;
+		if (ret > 0)
+			return 0;
+	}
+
+	files = current->files;
+	spin_lock(&files->file_lock);
+	if (flags & CLOSE_RANGE_CLOEXEC) {
+		unsigned int cur_max, i, last;
+
+		fdt = files_fdtable(files);
+		if (!fdt->max_fds || fd >= fdt->max_fds)
+			goto out_unlock;
+		cur_max = fdt->max_fds - 1;
+		if (max_fd > cur_max)
+			max_fd = cur_max;
+		i = fd / BITS_PER_LONG;
+		last = max_fd / BITS_PER_LONG;
+		for (; i <= last; i++) {
+			unsigned long mask = ~0UL;
+
+			if (i == fd / BITS_PER_LONG)
+				mask &= (~0UL << (fd % BITS_PER_LONG));
+			if (i == last && (max_fd % BITS_PER_LONG) != BITS_PER_LONG - 1)
+				mask &= ((1UL << ((max_fd % BITS_PER_LONG) + 1)) - 1);
+			fdt->close_on_exec[i] |= (mask & fdt->open_fds[i]);
+		}
+		goto out_unlock;
+	}
+
+	for (; fd <= max_fd; fd++) {
+		struct file *file;
+
+		fdt = files_fdtable(files);
+		if (fd >= fdt->max_fds)
+			break;
+		fd = array_index_nospec(fd, fdt->max_fds);
+		file = fdt->fd[fd];
+		if (!file)
+			continue;
+		rcu_assign_pointer(fdt->fd[fd], NULL);
+		__put_unused_fd(files, fd);
+		spin_unlock(&files->file_lock);
+		filp_close(file, files);
+		cond_resched();
+		spin_lock(&files->file_lock);
+	}
+out_unlock:
+	spin_unlock(&files->file_lock);
+	return 0;
+}
 
 void do_close_on_exec(struct files_struct *files)
 {
