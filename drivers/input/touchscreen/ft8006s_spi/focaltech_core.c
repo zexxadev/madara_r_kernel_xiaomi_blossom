@@ -1643,6 +1643,23 @@ static int fts_ts_probe(struct spi_device *spi)
 {
     int ret = 0;
     struct fts_ts_data *ts_data = NULL;
+
+#ifdef CHECK_TOUCH_VENDOR
+    if (IS_ERR_OR_NULL(mtkfb_lcm_name) || mtkfb_lcm_name[0] == '\0') {
+        FTS_INFO("mtkfb_lcm_name not ready, deferring probe");
+        return -EPROBE_DEFER;
+    } else if (strcmp(mtkfb_lcm_name, "ft8006s_vdo_hdp_boe_helitai_drv") == 0) {
+        FTS_INFO("TP info: [Vendor]helitai [IC]ft8006s");
+    } else if (strcmp(mtkfb_lcm_name, "ft8006s_ab_vdo_hdp_boe_helitai_drv") == 0) {
+        FTS_INFO("Registered touch driver; [IC]: ft8006s_ab [VENDOR]: helitai");
+    } else if (strcmp(mtkfb_lcm_name, "ft8006s_ac_vdo_hdp_boe_helitai_drv") == 0) {
+        FTS_INFO("Registered touch driver; [IC]: ft8006s_ac [VENDOR]: helitai");
+    } else {
+        FTS_INFO("Non-FocalTech LCM (%s), skipping probe", mtkfb_lcm_name);
+        return -ENODEV;
+    }
+#endif
+
     delay_gesture = false;
 
     FTS_INFO("Touch Screen(SPI BUS) driver prboe...");
