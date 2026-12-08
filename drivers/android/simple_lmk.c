@@ -43,7 +43,6 @@ static atomic_t needs_reclaim = ATOMIC_INIT(0);
 static atomic_t needs_reap = ATOMIC_INIT(0);
 static atomic_t nr_killed = ATOMIC_INIT(0);
 static unsigned long last_reclaim;
-static bool has_reclaimed;
 
 static int victim_cmp(const void *lhs_ptr, const void *rhs_ptr)
 {
@@ -72,7 +71,8 @@ static unsigned long get_total_mm_pages(struct mm_struct *mm)
 	return pages;
 }
 
-static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit)
+static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit,
+					  short max_adj_limit)
 {
 	short i, min_adj = OOM_SCORE_ADJ_MAX, max_adj = 0;
 	unsigned long pages_found = 0;
@@ -95,7 +95,7 @@ static unsigned long find_victims_min_adj(int *vindex, short min_adj_limit)
 		adj = READ_ONCE(sig->oom_score_adj);
 		if (adj > OOM_SCORE_ADJ_MAX)
 			adj = OOM_SCORE_ADJ_MAX;
-		if (adj < min_adj_limit ||
+		if (adj < min_adj_limit || adj > max_adj_limit ||
 		    sig->flags & (SIGNAL_GROUP_EXIT | SIGNAL_GROUP_COREDUMP) ||
 		    (thread_group_empty(tsk) && tsk->flags & PF_EXITING))
 			continue;
@@ -216,10 +216,10 @@ static void scan_and_kill(void)
 	nr_victims = 0;
 	write_unlock(&mm_free_lock);
 
-	/* Tiered victim scan: cached/B-services (>=800) first, fallback to services (>=500) to protect downloads (200) */
-	pages_found = find_victims_min_adj(&nr_found, 800);
-	if (unlikely(!nr_found))
-		pages_found = find_victims_min_adj(&nr_found, 500);
+	/* Tiered victim scan: cached/B-services (>=800) first, top up from services [500,799] if below MIN_FREE_PAGES */
+	pages_found = find_victims_min_adj(&nr_found, 800, OOM_SCORE_ADJ_MAX);
+	if (pages_found < MIN_FREE_PAGES && nr_found < MAX_VICTIMS)
+		pages_found += find_victims_min_adj(&nr_found, 500, 799);
 	if (unlikely(!nr_found)) {
 		pr_err_ratelimited("No processes available to kill!\n");
 		return;
@@ -335,9 +335,7 @@ static int simple_lmk_reclaim_thread(void *data)
 	while (1) {
 		wait_event_freezable(oom_waitq, atomic_read(&needs_reclaim));
 		scan_and_kill();
-		WRITE_ONCE(last_reclaim, jiffies);
-		smp_wmb();
-		WRITE_ONCE(has_reclaimed, true);
+		WRITE_ONCE(last_reclaim, jiffies ?: 1UL);
 		atomic_set(&needs_reclaim, 0);
 	}
 
@@ -466,9 +464,10 @@ void simple_lmk_mm_freed(struct mm_struct *mm)
 static int simple_lmk_vmpressure_cb(struct notifier_block *nb,
 				    unsigned long pressure, void *data)
 {
+	unsigned long prev = READ_ONCE(last_reclaim);
+
 	if (pressure >= 99 &&
-	    (!READ_ONCE(has_reclaimed) ||
-	     time_after(jiffies, READ_ONCE(last_reclaim) + msecs_to_jiffies(600)))) {
+	    (!prev || time_after(jiffies, prev + msecs_to_jiffies(600)))) {
 		atomic_set(&needs_reclaim, 1);
 		smp_mb__after_atomic();
 		if (waitqueue_active(&oom_waitq))
