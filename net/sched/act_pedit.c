@@ -344,8 +344,8 @@ static int tcf_pedit_act(struct sk_buff *skb, const struct tc_action *a,
 
 				if (check_add_overflow(hoffset, (int)tkey->at, &at_offset) ||
 				    !offset_valid(skb, at_offset, sizeof(_d))) {
-					pr_info("tc action pedit 'at' offset %d out of bounds\n",
-						hoffset + tkey->at);
+					pr_info_ratelimited("tc action pedit 'at' offset %d out of bounds\n",
+							    at_offset);
 					goto bad;
 				}
 				d = skb_header_pointer(skb, at_offset,
